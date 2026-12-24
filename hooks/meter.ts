@@ -32,8 +32,17 @@ function resetTime(value: unknown): number {
   return typeof value === 'string' ? Date.parse(value) : NaN
 }
 
+// A reported reset further off than its window is long is a bad value: trusting it would
+// keep an old percent on the meter for good. The weekly one then falls back to Sunday.
 function resetOf(r: Reading): number {
-  return resetTime(r.resetsAt) || nextSundayReset(r.seenAt)
+  const t = resetTime(r.resetsAt)
+  return t && t - r.seenAt <= WEEK + 24 * HOUR ? t : nextSundayReset(r.seenAt)
+}
+
+// When the kept 5-hour window resets, or NaN when that is unknown or not believable.
+function fiveReset(r: Reading): number {
+  const t = resetTime(r.fiveHour?.resetsAt)
+  return t - r.seenAt <= 6 * HOUR ? t : NaN
 }
 
 function windowOf(limits: unknown[], kind: string): Window | null {
@@ -58,8 +67,10 @@ export function reading(limits: unknown, now: number): Reading | null {
 }
 
 // A reading from before the weekly reset says nothing about the new week.
+// So does a saved reading that is damaged: no time, or a percent that is not 0 to 100.
 export function current(r: Reading | null, now: number): Reading | null {
-  return r && resetOf(r) > now ? r : null
+  if (!r || !Number.isFinite(r.seenAt) || !(r.percent >= 0 && r.percent <= 100)) return null
+  return resetOf(r) > now ? r : null
 }
 
 function untilText(ms: number): string {
@@ -104,7 +115,7 @@ function paceText(r: Reading, now: number): string {
 
 function fiveHourText(r: Reading, now: number): string {
   const five = r.fiveHour
-  return five && resetTime(five.resetsAt) > now ? ` · 5-hour ${five.percent}%` : ''
+  return five && fiveReset(r) > now ? ` · 5-hour ${five.percent}%` : ''
 }
 
 // Early warnings that are due for a fresh reading. Each has a key so it is shown only once.
@@ -124,9 +135,9 @@ export function notices(r: Reading, now: number): { key: string; text: string }[
     if (r.percent <= 70 && left >= 3 * HOUR) spare('spare24')
   } else if (left <= 48 * HOUR && r.percent <= 55) spare('spare48')
   const five = r.fiveHour
-  const fiveReset = resetTime(five?.resetsAt)
-  if (five && five.percent >= 80 && fiveReset > now) {
-    due.push({ key: `five:${Math.round(fiveReset / HOUR)}`, text: `5-hour Claude limit is at ${five.percent}%, ${untilText(fiveReset - now)}` })
+  const fiveEnds = fiveReset(r)
+  if (five && five.percent >= 80 && fiveEnds > now) {
+    due.push({ key: `five:${Math.round(fiveEnds / HOUR)}`, text: `5-hour Claude limit is at ${five.percent}%, ${untilText(fiveEnds - now)}` })
   }
   return due
 }
