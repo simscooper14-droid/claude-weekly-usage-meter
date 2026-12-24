@@ -19,9 +19,11 @@ const seven = (percentUsed: number) => ({ kind: 'seven_day' as const, percentUse
 function engine(on: any, opts: { saved?: unknown; limits?: unknown[] } = {}) {
   const seen = { toasts: [] as string[], statuses: [] as string[], stored: [] as string[] }
   on('clock.now', () => ({ value: NOW }))
-  on('store.get', () => ({ value: opts.saved }))
-  on('store.set', (_: any, e: unknown) => {
-    seen.stored.push(JSON.stringify(e))
+  const kept: Record<string, unknown> = { lastWeekly: opts.saved }
+  on('store.get', (_: any, e: any) => ({ value: kept[e.key] }))
+  on('store.set', (_: any, e: any) => {
+    kept[e.key] = e.value
+    if (e.key === 'lastWeekly') seen.stored.push(JSON.stringify(e))
     return { value: undefined }
   })
   on('session.usage', () => ({ value: { rateLimits: opts.limits ?? [] } }))
@@ -83,13 +85,14 @@ test('the 90% toast fires once as usage climbs', async ($, on) => {
   const seen = engine(on)
   await start($)
 
+  const at90 = () => seen.toasts.filter(t => t.includes('usage is at'))
   await measure($, [seven(89)])
-  expect(seen.toasts.length).toEqual(0)
+  expect(at90().length).toEqual(0)
 
   await measure($, [seven(91)])
   await measure($, [seven(95)])
-  expect(seen.toasts.length).toEqual(1)
-  expect(seen.toasts[0]).toContain('91%')
+  expect(at90().length).toEqual(1)
+  expect(at90()[0]).toContain('91%')
 })
 
 test('a new session does not repeat the toast for a restored reading', async ($, on) => {
@@ -144,4 +147,31 @@ test('a measure without seven_day keeps the last weekly reading', async ($, on) 
   expect(await bandText($)).toContain('60%')
   expect(seen.statuses.at(-1)).toContain('60%')
   expect(seen.stored.length).toEqual(1)
+})
+
+test('running ahead of pace warns once, then the 90% toast still comes', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+
+  await measure($, [seven(80)])
+  await measure($, [seven(82)])
+  expect(seen.toasts.length).toEqual(1)
+  expect(seen.toasts[0]).toContain('runs out')
+  expect(await bandText($)).toContain('runs out about')
+
+  await measure($, [seven(91)])
+  expect(seen.toasts.length).toEqual(2)
+})
+
+test('a busy 5-hour window shows on the meter and warns once', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  const five = { kind: 'five_hour' as const, percentUsed: 85, resetsAt: '2026-12-24T14:00:00Z' }
+
+  await measure($, [seven(20), five])
+  await measure($, [seven(21), five])
+
+  expect(await bandText($)).toContain('5-hour 85%')
+  expect(seen.toasts.length).toEqual(1)
+  expect(seen.toasts[0]).toContain('5-hour')
 })

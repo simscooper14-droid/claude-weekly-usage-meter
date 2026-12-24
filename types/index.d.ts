@@ -1,4 +1,5 @@
-export type Reading = { percent: number; resetsAt?: string | number; seenAt: number }
+export type Window = { percent: number; resetsAt?: string | number }
+export type Reading = Window & { seenAt: number; fiveHour?: Window }
 
 declare module 'claude-code' {
   interface PluginState {
