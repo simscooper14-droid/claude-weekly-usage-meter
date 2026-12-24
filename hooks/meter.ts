@@ -25,8 +25,24 @@ export function nextSundayReset(now: number): number {
   return target.getTime() - chicagoOffset(target.getTime() + 6 * HOUR) * HOUR
 }
 
+// The reported reset as epoch milliseconds: an ISO string, or a number in seconds or milliseconds.
+function resetTime(value: unknown): number {
+  if (typeof value === 'number') return value < 1e11 ? value * 1000 : value
+  return typeof value === 'string' ? Date.parse(value) : NaN
+}
+
 function resetOf(r: Reading): number {
-  return (r.resetsAt ? Date.parse(r.resetsAt) : NaN) || nextSundayReset(r.seenAt)
+  return resetTime(r.resetsAt) || nextSundayReset(r.seenAt)
+}
+
+// The weekly reading in a list of rate limits, or null when there is none to trust
+// (no list at all, no seven-day window, or a percent that is not a number).
+export function reading(limits: unknown, now: number): Reading | null {
+  if (!Array.isArray(limits)) return null
+  const seven = limits.find(l => l?.kind === 'seven_day')
+  const percent = Math.round(Number(seven?.percentUsed ?? NaN))
+  if (!Number.isFinite(percent)) return null
+  return { percent, resetsAt: seven.resetsAt ?? undefined, seenAt: now }
 }
 
 // A reading from before the weekly reset says nothing about the new week.
