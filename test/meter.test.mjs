@@ -103,3 +103,30 @@ test('odd percents are ignored or clamped, and late nudges stay quiet', async ()
   const past = new Date(now - 60_000).toISOString()
   assert.equal(m.crossed90(null, m.reading(limits(95, past), now)), false)
 })
+
+test('a reset time too far off to be real is not trusted', () => {
+  const now = at('2026-12-24T18:00:00Z')
+  const weekly = resetsAt => reading([{ kind: 'seven_day', percentUsed: 50, resetsAt }], now)
+  // The reading must still expire at the Sunday reset instead of staying on the meter for good.
+  for (const far of ['2099-01-01T00:00:00Z', 9e15, Infinity]) {
+    assert.match(summary(weekly(far), now), /50% · resets in 3d 7h/)
+    assert.equal(current(weekly(far), at('2026-12-28T02:00:00Z')), null)
+  }
+  const withFive = resetsAt => reading([{ kind: 'seven_day', percentUsed: 50, resetsAt: RESET }, { kind: 'five_hour', percentUsed: 90, resetsAt }], now)
+  for (const far of ['2099-01-01T00:00:00Z', 9e15, Infinity]) {
+    assert.deepEqual(notices(withFive(far), now), [])
+    assert.doesNotMatch(summary(withFive(far), now), /5-hour/)
+  }
+  assert.match(summary(withFive('2026-12-24T20:00:00Z'), now), /5-hour 90%$/)
+})
+
+test('a damaged saved reading shows as no reading, never as NaN or 250%', () => {
+  const now = at('2026-12-24T18:00:00Z')
+  const saved = extra => ({ percent: 50, resetsAt: RESET, seenAt: now - 3600_000, ...extra })
+  assert.match(summary(saved({}), now), /50%/)
+  for (const bad of [{ percent: NaN }, { percent: 250 }, { percent: -5 }, { percent: '50%' }, { seenAt: 'x' }, { seenAt: undefined }]) {
+    assert.equal(current(saved(bad), now), null)
+    assert.match(summary(saved(bad), now), /no reading yet/)
+    assert.equal(crossed90(saved({ percent: 80 }), saved({ percent: 95, ...bad })), false)
+  }
+})
