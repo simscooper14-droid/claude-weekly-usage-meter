@@ -1,7 +1,7 @@
 // Run: node --test test/*.test.mjs   (Node 22.18 or newer)
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { crossed90, current, nextSundayReset, summary } from '../hooks/meter.ts'
+import { crossed90, current, nextSundayReset, reading, summary } from '../hooks/meter.ts'
 
 const at = text => Date.parse(text)
 
@@ -36,4 +36,32 @@ test('the 90% notice fires once a week', () => {
   assert.equal(crossed90(week1(90), week1(95)), false)
   assert.equal(crossed90(week1(95), week2(92)), true)
   assert.equal(crossed90(null, week1(50)), false)
+})
+
+test('a session with no rate limits gives no reading instead of crashing', () => {
+  const now = at('2026-12-23T18:00:00Z')
+  assert.equal(reading(undefined, now), null)
+  assert.equal(reading(null, now), null)
+  assert.equal(reading([], now), null)
+  assert.equal(reading([{ kind: 'five_hour', percentUsed: 12 }], now), null)
+  assert.equal(reading([null, { kind: 'seven_day' }], now), null)
+  assert.equal(reading([{ kind: 'seven_day', percentUsed: 'lots' }], now), null)
+})
+
+test('the seven-day limit becomes a rounded reading', () => {
+  const now = at('2026-12-23T18:00:00Z')
+  const limits = [{ kind: 'five_hour', percentUsed: 3 }, { kind: 'seven_day', percentUsed: 58.6, resetsAt: '2026-12-28T01:00:00Z' }]
+  assert.deepEqual(reading(limits, now), { percent: 59, resetsAt: '2026-12-28T01:00:00Z', seenAt: now })
+  assert.deepEqual(reading([{ kind: 'seven_day', percentUsed: 0 }], now), { percent: 0, resetsAt: undefined, seenAt: now })
+})
+
+test('a reset time given as a number of seconds or milliseconds is honoured', () => {
+  // Tuesday reset, so the Sunday fallback would give a different answer.
+  const reset = at('2026-12-30T01:00:00Z')
+  const seenAt = at('2026-12-26T00:00:00Z')
+  for (const resetsAt of [reset / 1000, reset]) {
+    const r = { percent: 40, resetsAt, seenAt }
+    assert.match(summary(r, at('2026-12-29T23:00:00Z')), /40% \(last seen\) · resets in 2h 0m$/)
+    assert.equal(current(r, at('2026-12-30T02:00:00Z')), null)
+  }
 })
