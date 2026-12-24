@@ -1,16 +1,26 @@
 name: Validate mod
 
+# One job, so each run bills one rounded-up minute instead of one per workflow.
+# Runs on pull requests only: main changes only through pull requests, so a second run after
+# the merge would check the same files again. "Run workflow" on the Actions tab checks main by hand.
+# To check without GitHub at all: sh /mnt/project-files/tools/repo_checks.sh (in a Claude thread).
 on:
   pull_request:
-  push:
-    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]   # drafts are skipped below, so run again when marked ready
+    paths-ignore: [README.md, LICENSE]                         # nothing here checks these
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: true   # a newer push replaces the run for the older one
+
 jobs:
   validate:
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft   # a draft costs no minutes
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -19,7 +29,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
+      - run: node --test test/*.test.mjs
       - run: npm install -g @anthropic-ai/claude-code@2.1.357
       - run: claude plugin validate .
-      - run: node --test test/*.test.mjs
       - run: claude plugin test .
