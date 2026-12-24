@@ -1,8 +1,9 @@
 // The meter's date and text logic, kept free of the Claude engine so plain Node can test it.
-import type { Reading } from '../types'
+import type { Reading, Window } from '../types'
 
 const WIDTH = 20
 const HOUR = 3600_000
+const WEEK = 168 * HOUR
 
 function chicagoOffset(now: number): number {
   try {
@@ -35,14 +36,23 @@ function resetOf(r: Reading): number {
   return resetTime(r.resetsAt) || nextSundayReset(r.seenAt)
 }
 
+function windowOf(limits: unknown[], kind: string): Window | null {
+  const found = limits.find(l => (l as any)?.kind === kind) as any
+  const percent = Math.round(Number(found?.percentUsed ?? NaN))
+  return Number.isFinite(percent) ? { percent, resetsAt: found.resetsAt ?? undefined } : null
+}
+
 // The weekly reading in a list of rate limits, or null when there is none to trust
 // (no list at all, no seven-day window, or a percent that is not a number).
 export function reading(limits: unknown, now: number): Reading | null {
   if (!Array.isArray(limits)) return null
-  const seven = limits.find(l => l?.kind === 'seven_day')
-  const percent = Math.round(Number(seven?.percentUsed ?? NaN))
-  if (!Number.isFinite(percent)) return null
-  return { percent, resetsAt: seven.resetsAt ?? undefined, seenAt: now }
+  const seven = windowOf(limits, 'seven_day')
+  if (!seven) return null
+  const r: Reading = { ...seven, seenAt: now }
+  // The 5-hour window is only worth keeping once it is half used.
+  const five = windowOf(limits, 'five_hour')
+  if (five && five.percent >= 50) r.fiveHour = five
+  return r
 }
 
 // A reading from before the weekly reset says nothing about the new week.
@@ -65,11 +75,62 @@ export function color(percent: number): string {
   return percent >= 90 ? 'red' : percent >= 75 ? 'yellow' : 'green'
 }
 
+// Where the week is heading if usage keeps its average rate, measured when the reading was taken.
+// Null in the first quarter of the week, when a few heavy hours would swing it wildly.
+export function pace(r: Reading): { projected: number; runsOutAt: number } | null {
+  const start = resetOf(r) - WEEK
+  const gone = r.seenAt - start
+  if (gone < WEEK / 4 || gone > WEEK || r.percent <= 0) return null
+  return { projected: Math.round((r.percent * WEEK) / gone), runsOutAt: start + (gone * 100) / r.percent }
+}
+
+const runningOut = (r: Reading) => r.percent >= 50 && r.percent < 100 && (pace(r)?.projected ?? 0) >= 110
+
+function when(ms: number): string {
+  return new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'short', hour: 'numeric' })
+    .format(new Date(ms))
+}
+
+// The pace part of the meter line. Left out in the last 12 hours, when it says nothing new.
+function paceText(r: Reading, now: number): string {
+  const p = pace(r)
+  if (!p || r.percent >= 100 || resetOf(r) - now < 12 * HOUR) return ''
+  return runningOut(r) ? ` · runs out about ${when(p.runsOutAt)}` : ` · on pace for ${p.projected}%`
+}
+
+function fiveHourText(r: Reading, now: number): string {
+  const five = r.fiveHour
+  return five && resetTime(five.resetsAt) > now ? ` · 5-hour ${five.percent}%` : ''
+}
+
+// Early warnings that are due for a fresh reading. Each has a key so it is shown only once.
+export function notices(r: Reading, now: number): { key: string; text: string }[] {
+  if (!current(r, now)) return []
+  const week = Math.round(resetOf(r) / HOUR)
+  const left = resetOf(r) - now
+  const due: { key: string; text: string }[] = []
+  if (runningOut(r) && r.percent < 90) {
+    const out = when(pace(r)!.runsOutAt)
+    due.push({ key: `out:${week}`, text: `At this rate the weekly Claude limit runs out about ${out} (${r.percent}% used)` })
+  }
+  const spare = (tag: string) =>
+    due.push({ key: `${tag}:${week}`, text: `${100 - r.percent}% of the weekly limit is unused and it ${untilText(left)}. Tell Claude Setup "use it up".` })
+  if (left <= 24 * HOUR) {
+    if (r.percent <= 70) spare('spare24')
+  } else if (left <= 48 * HOUR && r.percent <= 55) spare('spare48')
+  const five = r.fiveHour
+  const fiveReset = resetTime(five?.resetsAt)
+  if (five && five.percent >= 80 && fiveReset > now) {
+    due.push({ key: `five:${Math.round(fiveReset / HOUR)}`, text: `5-hour Claude limit is at ${five.percent}%, ${untilText(fiveReset - now)}` })
+  }
+  return due
+}
+
 export function summary(reading: Reading | null, now: number): string {
   const r = current(reading, now)
   if (!r) return `Week ${bar(0)} no reading yet · ${untilText(nextSundayReset(now) - now)}`
   const stale = now - r.seenAt > 6 * HOUR ? ' (last seen)' : ''
-  return `Week ${bar(r.percent)} ${r.percent}%${stale} · ${untilText(resetOf(r) - now)}`
+  return `Week ${bar(r.percent)} ${r.percent}%${stale} · ${untilText(resetOf(r) - now)}${paceText(r, now)}${fiveHourText(r, now)}`
 }
 
 export function crossed90(before: Reading | null, after: Reading): boolean {

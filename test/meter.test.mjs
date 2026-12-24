@@ -1,7 +1,7 @@
 // Run: node --test test/*.test.mjs   (Node 22.18 or newer)
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { crossed90, current, nextSundayReset, reading, summary } from '../hooks/meter.ts'
+import { crossed90, current, nextSundayReset, notices, pace, reading, summary } from '../hooks/meter.ts'
 
 const at = text => Date.parse(text)
 
@@ -64,4 +64,29 @@ test('a reset time given as a number of seconds or milliseconds is honoured', ()
     assert.match(summary(r, at('2026-12-29T23:00:00Z')), /40% \(last seen\) · resets in 2h 0m$/)
     assert.equal(current(r, at('2026-12-30T02:00:00Z')), null)
   }
+})
+
+const RESET = '2026-12-28T01:00:00Z'
+const hoursLeft = h => at(RESET) - h * 3600_000
+const seenWith = (percent, h) => ({ percent, resetsAt: RESET, seenAt: hoursLeft(h) })
+const keys = (percent, h) => notices(seenWith(percent, h), hoursLeft(h)).map(n => n.key.split(':')[0])
+
+test('no projection in the first quarter of the week', () => {
+  assert.equal(pace(seenWith(40, 127)), null)
+  assert.equal(pace(seenWith(40, 84)).projected, 80)
+})
+
+test('a stale reading keeps the projection it had when taken', () => {
+  assert.match(summary(seenWith(30, 84), hoursLeft(60)), /on pace for 60%$/)
+})
+
+test('warnings fire only past their thresholds', () => {
+  assert.deepEqual(keys(56, 84), ['out'])
+  assert.deepEqual(keys(54, 84), [])
+  assert.deepEqual(keys(55, 48), ['spare48'])
+  assert.deepEqual(keys(56, 48), [])
+  assert.deepEqual(keys(70, 24), ['spare24'])
+  assert.deepEqual(keys(71, 24), [])
+  assert.deepEqual(keys(30, 49), [])
+  assert.deepEqual(keys(92, 84), [])
 })
