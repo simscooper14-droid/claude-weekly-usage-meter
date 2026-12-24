@@ -90,3 +90,16 @@ test('warnings fire only past their thresholds', () => {
   assert.deepEqual(keys(30, 49), [])
   assert.deepEqual(keys(92, 84), [])
 })
+
+test('odd percents are ignored or clamped, and late nudges stay quiet', async () => {
+  const m = await import('../hooks/meter.ts')
+  const now = Date.parse('2026-12-27T18:00:00-06:00')
+  const limits = (percentUsed, resetsAt) => [{ kind: 'seven_day', percentUsed, resetsAt }]
+  for (const odd of ['', [], null]) assert.equal(m.reading(limits(odd), now), null)
+  assert.equal(m.reading(limits(-5), now).percent, 0)
+  assert.equal(m.reading(limits(250), now).percent, 100)
+  const soon = new Date(now + 3 * 60_000).toISOString()
+  assert.deepEqual(m.notices(m.reading(limits(40, soon), now), now), [])
+  const past = new Date(now - 60_000).toISOString()
+  assert.equal(m.crossed90(null, m.reading(limits(95, past), now)), false)
+})

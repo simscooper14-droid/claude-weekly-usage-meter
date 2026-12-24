@@ -38,8 +38,10 @@ function resetOf(r: Reading): number {
 
 function windowOf(limits: unknown[], kind: string): Window | null {
   const found = limits.find(l => (l as any)?.kind === kind) as any
-  const percent = Math.round(Number(found?.percentUsed ?? NaN))
-  return Number.isFinite(percent) ? { percent, resetsAt: found.resetsAt ?? undefined } : null
+  const used = found?.percentUsed
+  // An empty string or list would otherwise read as 0%.
+  const n = typeof used === 'number' || (typeof used === 'string' && used.trim()) ? Number(used) : NaN
+  return Number.isFinite(n) ? { percent: Math.max(0, Math.min(100, Math.round(n))), resetsAt: found.resetsAt ?? undefined } : null
 }
 
 // The weekly reading in a list of rate limits, or null when there is none to trust
@@ -84,7 +86,7 @@ export function pace(r: Reading): { projected: number; runsOutAt: number } | nul
   return { projected: Math.round((r.percent * WEEK) / gone), runsOutAt: start + (gone * 100) / r.percent }
 }
 
-const runningOut = (r: Reading) => r.percent >= 50 && r.percent < 100 && (pace(r)?.projected ?? 0) >= 110
+const runningOut = (r: Reading) => r.percent >= 25 && r.percent < 100 && (pace(r)?.projected ?? 0) >= 110
 
 function when(ms: number): string {
   return new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'short', hour: 'numeric' })
@@ -95,6 +97,8 @@ function when(ms: number): string {
 function paceText(r: Reading, now: number): string {
   const p = pace(r)
   if (!p || r.percent >= 100 || resetOf(r) - now < 12 * HOUR) return ''
+  // A time that has already passed says nothing.
+  if (runningOut(r) && p.runsOutAt <= now) return ''
   return runningOut(r) ? ` · runs out about ${when(p.runsOutAt)}` : ` · on pace for ${p.projected}%`
 }
 
@@ -116,7 +120,8 @@ export function notices(r: Reading, now: number): { key: string; text: string }[
   const spare = (tag: string) =>
     due.push({ key: `${tag}:${week}`, text: `${100 - r.percent}% of the weekly limit is unused and it ${untilText(left)}. Tell Claude Setup "use it up".` })
   if (left <= 24 * HOUR) {
-    if (r.percent <= 70) spare('spare24')
+    // With only a few hours left there is nothing useful to do about it.
+    if (r.percent <= 70 && left >= 3 * HOUR) spare('spare24')
   } else if (left <= 48 * HOUR && r.percent <= 55) spare('spare48')
   const five = r.fiveHour
   const fiveReset = resetTime(five?.resetsAt)
@@ -134,5 +139,5 @@ export function summary(reading: Reading | null, now: number): string {
 }
 
 export function crossed90(before: Reading | null, after: Reading): boolean {
-  return (current(before, after.seenAt)?.percent ?? 0) < 90 && after.percent >= 90
+  return !!current(after, after.seenAt) && (current(before, after.seenAt)?.percent ?? 0) < 90 && after.percent >= 90
 }
