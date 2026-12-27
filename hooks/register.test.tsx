@@ -175,3 +175,14 @@ test('a busy 5-hour window shows on the meter and warns once', async ($, on) => 
   expect(seen.toasts.length).toEqual(1)
   expect(seen.toasts[0]).toContain('5-hour')
 })
+
+test('a late reply with last week\'s numbers does not replace the new week', async ($, on) => {
+  const seen = engine(on, { limits: [seven(2)] })
+  await start($)
+  await measure($, [{ kind: 'seven_day', percentUsed: 95, resetsAt: LAST_RESET }])
+
+  expect(await bandText($)).toContain('2%')
+  expect(seen.statuses.at(-1)).toContain('2%')
+  expect(seen.stored.length).toEqual(1)
+  expect(seen.toasts.length).toEqual(0)
+})
