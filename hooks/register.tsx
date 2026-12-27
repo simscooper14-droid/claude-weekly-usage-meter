@@ -27,7 +27,9 @@ async function warn($: Engine, r: Reading, now: number) {
 async function take($: Engine, limits: unknown) {
   try {
     const now = await $.clock.now()
-    const r = reading(limits, now)
+    // A reply that began before the weekly reset can land after it: its old numbers must not
+    // replace a reading of the new week, on screen or in the store.
+    const r = current(reading(limits, now), now)
     if (r) {
       const prev = await read($, weekly)
       await update($, weekly, () => r)
