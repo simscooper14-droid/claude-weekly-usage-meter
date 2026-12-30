@@ -122,18 +122,11 @@ function fiveHourText(r: Reading, now: number): string {
 export function notices(r: Reading, now: number): { key: string; text: string }[] {
   if (!current(r, now)) return []
   const week = Math.round(resetOf(r) / HOUR)
-  const left = resetOf(r) - now
   const due: { key: string; text: string }[] = []
   if (runningOut(r) && r.percent < 90) {
     const out = when(pace(r)!.runsOutAt)
     due.push({ key: `out:${week}`, text: `At this rate the weekly Claude limit runs out about ${out} (${r.percent}% used)` })
   }
-  const spare = (tag: string) =>
-    due.push({ key: `${tag}:${week}`, text: `${100 - r.percent}% of the weekly limit is unused and it ${untilText(left)}. Tell Claude Setup "use it up".` })
-  if (left <= 24 * HOUR) {
-    // With only a few hours left there is nothing useful to do about it.
-    if (r.percent <= 70 && left >= 3 * HOUR) spare('spare24')
-  } else if (left <= 48 * HOUR && r.percent <= 55) spare('spare48')
   const five = r.fiveHour
   const fiveEnds = fiveReset(r)
   if (five && five.percent >= 80 && fiveEnds > now) {
