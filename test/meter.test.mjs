@@ -83,10 +83,9 @@ test('a stale reading keeps the projection it had when taken', () => {
 test('warnings fire only past their thresholds', () => {
   assert.deepEqual(keys(56, 84), ['out'])
   assert.deepEqual(keys(54, 84), [])
-  assert.deepEqual(keys(55, 48), ['spare48'])
-  assert.deepEqual(keys(56, 48), [])
-  assert.deepEqual(keys(70, 24), ['spare24'])
-  assert.deepEqual(keys(71, 24), [])
+  // Unused usage is never a warning.
+  assert.deepEqual(keys(55, 48), [])
+  assert.deepEqual(keys(10, 24), [])
   assert.deepEqual(keys(30, 49), [])
   assert.deepEqual(keys(92, 84), [])
 })
