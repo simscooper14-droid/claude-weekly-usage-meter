@@ -123,13 +123,21 @@ export function notices(r: Reading, now: number): { key: string; text: string }[
   if (!current(r, now)) return []
   const week = Math.round(resetOf(r) / HOUR)
   const due: { key: string; text: string }[] = []
-  if (runningOut(r) && r.percent < 90) {
-    const out = when(pace(r)!.runsOutAt)
-    due.push({ key: `out:${week}`, text: `At this rate the weekly Claude limit runs out about ${out} (${r.percent}% used)` })
+  // The weekly stop lines: tell once at 60% before Thursday or when it will run out, and again at 80%.
+  // From 90% the crossing toast in register.tsx covers it.
+  const out = runningOut(r) ? when(pace(r)!.runsOutAt) : ''
+  if (r.percent >= 80 && r.percent < 90) {
+    const soon = out ? `, runs out about ${out}` : ''
+    due.push({ key: `line80:${week}`, text: `Weekly Claude limit: ${r.percent}% used${soon}. Run only what you need before the reset` })
+  } else if (r.percent < 80) {
+    // 77 hours after a Sunday 7 PM reset is the start of Thursday, Central time.
+    const early = r.percent >= 60 && r.seenAt - (resetOf(r) - WEEK) < 77 * HOUR
+    if (out) due.push({ key: `out:${week}`, text: `At this rate the weekly Claude limit runs out about ${out} (${r.percent}% used)` })
+    else if (early) due.push({ key: `out:${week}`, text: `Weekly Claude limit is already at ${r.percent}% before Thursday. Big new jobs can wait for next week` })
   }
   const five = r.fiveHour
   const fiveEnds = fiveReset(r)
-  if (five && five.percent >= 80 && fiveEnds > now) {
+  if (five && five.percent >= 70 && fiveEnds > now) {
     due.push({ key: `five:${Math.round(fiveEnds / HOUR)}`, text: `5-hour Claude limit is at ${five.percent}%, ${untilText(fiveEnds - now)}` })
   }
   return due
